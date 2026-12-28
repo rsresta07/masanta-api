@@ -141,24 +141,11 @@ func insertMonth(userID string, s monthSeed) (string, error) {
 			return "", err
 		}
 	}
-	var accCount int
-	if err := tx.Get(&accCount, `SELECT COUNT(*) FROM month_accounts WHERE month_id = $1`, id); err != nil {
-		return "", err
-	}
-	if accCount == 0 {
-		for _, acc := range defaultAccounts {
-			if _, err := tx.Exec(`INSERT INTO month_accounts (month_id, account, amount) VALUES ($1, $2, 0) ON CONFLICT DO NOTHING`, id, acc); err != nil {
-				return "", err
-			}
-		}
-	}
 	if err := applyRecurring(tx, userID, id, s.Month); err != nil {
 		return "", err
 	}
 	return id, tx.Commit()
 }
-
-var defaultAccounts = []string{"Cash", "eSewa", "LSL", "PCBL", "Khalti", "GFIL"}
 
 // seedFromPrevious builds the carry-over seed for month m using the closest earlier month.
 func seedFromPrevious(userID string, m bs.Month) (monthSeed, error) {

@@ -386,6 +386,24 @@ func TestChangeWaitsForWritesAndTheyForIt(t *testing.T) {
 	}
 }
 
+func TestNewBudgetHasNoAccounts(t *testing.T) {
+	b := newBudget(t)
+	db.DB.MustExec(`DELETE FROM budget_months WHERE user_id = $1`, b.user)
+	count := func() (months, accounts int) {
+		b.get(&months, `SELECT COUNT(*) FROM budget_months WHERE user_id = $1`, b.user)
+		b.get(&accounts, `SELECT COUNT(*) FROM month_accounts a JOIN budget_months m ON m.id = a.month_id WHERE m.user_id = $1`, b.user)
+		return
+	}
+	for i, day := range []time.Time{time.Now(), time.Now().AddDate(0, 0, 35)} { // the first month, and one that follows it
+		if _, err := EnsureCurrentMonths(b.user, day); err != nil {
+			t.Fatal(err)
+		}
+		if months, accounts := count(); months < i+1 || accounts != 0 {
+			t.Fatalf("%d months with %d accounts nobody added", months, accounts)
+		}
+	}
+}
+
 func TestMonthEndFollowsEachBudget(t *testing.T) {
 	at := func(m time.Month, d int) time.Time { return time.Date(2026, m, d, 9, 0, 0, 0, time.UTC) }
 	got := []int{daysLeft(bs.English, at(12, 30)), daysLeft(bs.Nepali, at(12, 15)), daysLeft(bs.Nepali, at(12, 30))}

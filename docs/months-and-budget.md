@@ -71,7 +71,7 @@ The percentages must add up to 100. New months without an earlier one start with
 3. It starts with what the month before left, and copies its budget, percentages and account balances.
 4. Bills and pay that repeat are added ([Planner](./planner.md)).
 
-A first month gets six accounts: Cash, eSewa, LSL, PCBL, Khalti, GFIL.
+A first month has no accounts. The person adds their own, or an import brings them.
 
 **Editing a month** (`PUT`):
 
