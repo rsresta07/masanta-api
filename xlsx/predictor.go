@@ -438,8 +438,10 @@ func Predict(wb *WorkbookData, opt Options) BudgetPrediction {
 		case sumUsual > 0 && p.Confidence != "high":
 			p.PredictedAmount += extra * p.AverageAmount / sumUsual
 		}
+		// A share of the difference never lifts the lower end: an occasional category still costs nothing
+		// in many months.
 		shift := p.PredictedAmount - old
-		p.Low, p.High = math.Max(0, p.Low+shift), p.High+shift
+		p.Low, p.High = math.Max(0, p.Low+math.Min(0, shift)), p.High+shift
 	}
 	for i := range out.CategoryPredictions {
 		p := &out.CategoryPredictions[i]

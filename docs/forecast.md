@@ -30,7 +30,7 @@ The month in progress is left out of the history once two finished months have d
 5. **Categories:** each uses the method that would have missed least on its own past: recent average, steady median, last month, trend or occasional. The difference to the total is then spread over them, so the lines add up.
 6. **Time of year:** a category is adjusted only if the same month stood out the same way in both of the last two years.
 
-**Range:** about 80% of months should land inside. It is 1.28 times the typical past miss on either side.
+**Range:** about 80% of months should land inside. It is 1.28 times the typical past miss on either side. A category's lower end is not raised when the difference to the total is spread, because an occasional category costs nothing in many months.
 
 **`accuracy_pct`:** the forecast is replayed on past months, up to 10, each seeing only the months before it. It is empty until there is enough history.
 

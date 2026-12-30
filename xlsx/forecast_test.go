@@ -124,3 +124,27 @@ func TestIncomeIsForecastWithRange(t *testing.T) {
 		t.Fatalf("projected savings %v want %v", p.ProjectedSavings, want)
 	}
 }
+
+// Categories that take turns: each costs nothing in two months of three, so its range must reach 0 even
+// though its line gets a share of the month's total.
+func TestOccasionalCategoryRangeReachesZero(t *testing.T) {
+	w := &WorkbookData{}
+	for i := 0; i < 9; i++ {
+		amts := map[string]float64{"Rent": 10000}
+		for j, c := range []string{"Gifts", "Repairs", "Clothes"} {
+			if i%3 == j {
+				amts[c] = 3000
+			}
+		}
+		w.Months = append(w.Months, sheet("Kartik 2083", amts, 30000))
+	}
+	p := PredictNextMonth(w)
+	if math.Abs(p.PredictedTotalExpense-13000) > 1 {
+		t.Fatalf("total %v", p.PredictedTotalExpense)
+	}
+	for _, c := range []string{"Gifts", "Repairs", "Clothes"} {
+		if got := predicted(p, c); got.PredictedAmount < 500 || got.Low != 0 || got.High < 3000 {
+			t.Errorf("%s: %v, range %v to %v", c, got.PredictedAmount, got.Low, got.High)
+		}
+	}
+}
