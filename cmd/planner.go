@@ -368,6 +368,9 @@ type CashFlowResponse struct {
 // occurrences lists every due date of the item inside [from, to] (inclusive, date-only).
 func (it RecurringItem) occurrences(cal bs.Calendar, from, to time.Time) []time.Time {
 	from, to = dateOnly(from), dateOnly(to)
+	if it.Frequency == "custom" {
+		return it.customDates(cal, from, to)
+	}
 	var out []time.Time
 	if it.Frequency == "weekly" {
 		for d := from; !d.After(to); d = d.AddDate(0, 0, 1) {

@@ -228,6 +228,13 @@ func moveDueDays(tx *sqlx.Tx, userID string, from, to bs.Calendar, now time.Time
 		if err != nil {
 			continue
 		}
+		if r.Frequency == "custom" {
+			// It goes on from its next due day; in months of the new calendar from there.
+			if _, err := tx.Exec(`UPDATE recurring_items SET starts_on = $2 WHERE id = $1`, r.ID, next.Format(dateLayout)); err != nil {
+				return err
+			}
+			continue
+		}
 		m := bs.Containing(to, next)
 		start, _ := m.Range()
 		month := 0

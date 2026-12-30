@@ -5,6 +5,7 @@ import (
 	"masanta-api/db"
 	"math"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -20,6 +21,7 @@ type Entry struct {
 	Name      string  `json:"name" db:"name"`     // for a loan, the other person
 	Amount    float64 `json:"amount" db:"amount"` // NPR; for a transfer, in the sending account's currency
 	Date      string  `json:"date" db:"date"`
+	Time      string  `json:"time" db:"time"` // HH:MM, or empty when not known; decides only the order within a day
 	Account   string  `json:"account" db:"account"`
 	ToAccount string  `json:"to_account" db:"to_account"`
 	Bucket    string  `json:"bucket" db:"bucket"`
@@ -45,6 +47,8 @@ func (e entryError) Error() string { return string(e) }
 
 const maxEntryAmount = 1e9
 
+var clockTime = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
+
 func (e *Entry) normalise() error {
 	e.Kind = strings.ToLower(strings.TrimSpace(e.Kind))
 	e.Category, e.Name = trimLabel(e.Category), trimLabel(e.Name)
@@ -60,6 +64,9 @@ func (e *Entry) normalise() error {
 	e.Amount = math.Round(e.Amount*100) / 100
 	if !validDate(e.Date) {
 		return entryError("Pick a valid date.")
+	}
+	if e.Time != "" && !clockTime.MatchString(e.Time) {
+		return entryError("Pick a valid time.")
 	}
 	switch e.Kind {
 	case "expense":
@@ -250,10 +257,11 @@ func settleGoals(tx *sqlx.Tx, userID string, entries ...Entry) error {
 	return nil
 }
 
-// sameMoney reports whether only the title or note differ, so no total has to move. An entry whose goal or
+// sameMoney reports whether only the title, note or time differ, so no total has to move. An entry whose goal or
 // account is gone can then still be corrected.
 func sameMoney(a, b Entry) bool {
-	a.Name, a.Note, b.Name, b.Note = "", "", "", ""
+	a.Name, a.Note, a.Time = "", "", ""
+	b.Name, b.Note, b.Time = "", "", ""
 	return a == b
 }
 
@@ -440,9 +448,9 @@ func saveEntry(tx *sqlx.Tx, userID, actorID string, e Entry, rates map[string]fl
 		return "", err
 	}
 	var id string
-	err = tx.Get(&id, `INSERT INTO transactions (user_id, category_id, amount, description, transaction_date, kind, account, to_account, note, bucket, goal, linked, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, true, clock_timestamp()) RETURNING id`,
-		userID, cat, e.Amount, e.Name, e.Date, e.Kind, e.Account, e.ToAccount, e.Note, e.Bucket, e.Goal)
+	err = tx.Get(&id, `INSERT INTO transactions (user_id, category_id, amount, description, transaction_date, kind, account, to_account, note, bucket, goal, entry_time, linked, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, true, clock_timestamp()) RETURNING id`,
+		userID, cat, e.Amount, e.Name, e.Date, e.Kind, e.Account, e.ToAccount, e.Note, e.Bucket, e.Goal, e.Time)
 	if err != nil {
 		return "", err
 	}
@@ -503,7 +511,7 @@ type storedEntry struct {
 func lockEntry(tx *sqlx.Tx, userID, id string) (storedEntry, error) {
 	var s storedEntry
 	err := tx.Get(&s, `SELECT t.kind, COALESCE(c.name, '') AS category, t.description AS name, t.amount,
-		TO_CHAR(t.transaction_date, 'YYYY-MM-DD') AS date, t.account, t.to_account, t.bucket, t.note, t.goal, t.linked
+		TO_CHAR(t.transaction_date, 'YYYY-MM-DD') AS date, t.entry_time AS time, t.account, t.to_account, t.bucket, t.note, t.goal, t.linked
 		FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
 		WHERE t.id::text = $1 AND t.user_id = $2 AND t.is_deleted = false FOR UPDATE OF t`, id, userID)
 	return s, err
@@ -559,9 +567,10 @@ func UpdateEntryHandler(c echo.Context) error {
 	if err != nil {
 		return fail(c, err)
 	}
+	// Without a time the stored one stays: a page from before times existed does not send it.
 	if _, err := tx.Exec(`UPDATE transactions SET category_id = $3, amount = $4, description = $5, transaction_date = $6, kind = $7,
-		account = $8, to_account = $9, note = $10, bucket = $11, goal = $12 WHERE id::text = $1 AND user_id = $2`,
-		c.Param("id"), userID, cat, e.Amount, e.Name, e.Date, e.Kind, e.Account, e.ToAccount, e.Note, e.Bucket, e.Goal); err != nil {
+		account = $8, to_account = $9, note = $10, bucket = $11, goal = $12, entry_time = COALESCE(NULLIF($13, ''), entry_time) WHERE id::text = $1 AND user_id = $2`,
+		c.Param("id"), userID, cat, e.Amount, e.Name, e.Date, e.Kind, e.Account, e.ToAccount, e.Note, e.Bucket, e.Goal, e.Time); err != nil {
 		return fail(c, err)
 	}
 	for _, x := range []Entry{old.Entry, e} {

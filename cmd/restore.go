@@ -188,8 +188,8 @@ func restoreBackup(tx *sqlx.Tx, userID string, doc backupDoc, replace bool) (res
 			n.Skipped++
 			continue
 		}
-		res, err := tx.Exec(`INSERT INTO recurring_items (user_id, kind, name, bucket, amount, frequency, due_day, due_month) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (user_id, kind, name, bucket) DO NOTHING`,
-			userID, r.Kind, r.Name, r.Bucket, r.Amount, r.Frequency, r.DueDay, r.DueMonth)
+		res, err := tx.Exec(`INSERT INTO recurring_items (user_id, kind, name, bucket, amount, frequency, due_day, due_month, every, unit, starts_on) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (user_id, kind, name, bucket) DO NOTHING`,
+			userID, r.Kind, r.Name, r.Bucket, r.Amount, r.Frequency, r.DueDay, r.DueMonth, r.Every, r.Unit, r.StartsOn)
 		if err != nil {
 			return n, err
 		}
@@ -291,6 +291,9 @@ func restoreBackup(tx *sqlx.Tx, userID string, doc backupDoc, replace bool) (res
 		}
 		// Only counted when its month came from this same backup; an existing month was left as it is.
 		linked := false
+		if !clockTime.MatchString(t.Time) {
+			t.Time = ""
+		}
 		for span := range restored {
 			linked = linked || (t.Linked && t.Date >= span[0] && t.Date <= span[1])
 		}
@@ -300,12 +303,12 @@ func restoreBackup(tx *sqlx.Tx, userID string, doc backupDoc, replace bool) (res
 		}
 		var id string
 		err := tx.Get(&id, `
-			INSERT INTO transactions (user_id, category_id, amount, description, transaction_date, kind, account, to_account, note, bucket, linked, goal, created_at)
+			INSERT INTO transactions (user_id, category_id, amount, description, transaction_date, kind, account, to_account, note, bucket, linked, goal, entry_time, created_at)
 			SELECT $1::uuid, (SELECT id FROM categories WHERE LOWER(name) = LOWER($5) AND user_id = $1::uuid LIMIT 1), $2::numeric, $3::text, $4::date,
-			       $6::text, $7::text, $8::text, $9::text, $10::text, $11::bool, $12::text, clock_timestamp()
+			       $6::text, $7::text, $8::text, $9::text, $10::text, $11::bool, $12::text, $13::text, clock_timestamp()
 			WHERE NOT EXISTS (SELECT 1 FROM transactions WHERE user_id = $1::uuid AND description = $3::text AND amount = $2::numeric AND transaction_date = $4::date AND is_deleted = false AND created_at < now())
 			RETURNING id`, // now() is when this restore began: two equal coffees in one backup are two entries
-			userID, t.Amount, desc, t.Date, t.CategoryName, t.Kind, trimLabel(t.Account), trimLabel(t.ToAccount), t.Note, t.Bucket, linked, trimLabel(t.Goal))
+			userID, t.Amount, desc, t.Date, t.CategoryName, t.Kind, trimLabel(t.Account), trimLabel(t.ToAccount), t.Note, t.Bucket, linked, trimLabel(t.Goal), t.Time)
 		if errors.Is(err, errNoRows) {
 			continue // already here
 		}

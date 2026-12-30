@@ -18,18 +18,64 @@ type RecurringItem struct {
 	Name   string  `json:"name" db:"name"`
 	Bucket string  `json:"bucket" db:"bucket"` // expenses only
 	Amount float64 `json:"amount" db:"amount"`
-	// Frequency is weekly, monthly, quarterly or yearly (default monthly).
+	// Frequency is weekly, monthly, quarterly, yearly or custom (default monthly).
 	Frequency string `json:"frequency" db:"frequency"`
 	// DueDay is the weekday (0 = Sunday) for weekly items, otherwise the day of the month (1-32).
 	DueDay int `json:"due_day" db:"due_day"`
 	// DueMonth is the month of the budget's calendar (1 = Baisakh or January) a quarterly/yearly item first falls due.
 	DueMonth int `json:"due_month" db:"due_month"`
+	// Only for custom: every 2 "week", counted from StartsOn (YYYY-MM-DD), its first due day.
+	Every    int    `json:"every" db:"every"`
+	Unit     string `json:"unit" db:"unit"` // day, week, month or year
+	StartsOn string `json:"starts_on" db:"starts_on"`
 	// Derived, not stored.
 	MonthlyCost float64 `json:"monthly_cost" db:"-"`
 	NextDue     string  `json:"next_due" db:"-"`
 }
 
-const recurringColumns = `id, kind, name, bucket, amount, frequency, due_day, due_month`
+const recurringColumns = `id, kind, name, bucket, amount, frequency, due_day, due_month, every, unit, starts_on`
+
+// mostEvery is the longest gap a custom rule may have, per unit.
+var mostEvery = map[string]int{"day": 365, "week": 52, "month": 60, "year": 10}
+
+// customDates lists the due days of a custom rule inside [from, to], both date-only and included. Months and years
+// keep the day of the month of the first one; a day past the end of a month means its last day.
+func (it RecurringItem) customDates(cal bs.Calendar, from, to time.Time) []time.Time {
+	first, err := time.Parse(dateLayout, it.StartsOn)
+	if err != nil || it.Every < 1 || to.Before(first) {
+		return nil
+	}
+	if from.Before(first) {
+		from = first
+	}
+	var out []time.Time
+	if it.Unit == "day" || it.Unit == "week" {
+		step := it.Every
+		if it.Unit == "week" {
+			step *= 7
+		}
+		gone := int(from.Sub(first).Hours() / 24)
+		for d := first.AddDate(0, 0, (gone+step-1)/step*step); !d.After(to); d = d.AddDate(0, 0, step) {
+			out = append(out, d)
+		}
+		return out
+	}
+	step := it.Every
+	if it.Unit == "year" {
+		step *= 12
+	}
+	start := bs.Containing(cal, first)
+	opens, _ := start.Range()
+	day := int(first.Sub(opens).Hours() / 24)
+	last := bs.Containing(cal, to)
+	for m := start.Add(bs.Containing(cal, from).Since(start) / step * step); !last.Before(m); m = m.Add(step) {
+		opens, _ := m.Range()
+		if d := opens.AddDate(0, 0, min(day, m.Days()-1)); !d.Before(from) && !d.After(to) {
+			out = append(out, d)
+		}
+	}
+	return out
+}
 
 // occursIn reports whether the item falls due at least once in the month.
 func (it RecurringItem) occursIn(m bs.Month) bool {
@@ -60,6 +106,10 @@ func (it RecurringItem) postingAmount(m bs.Month) float64 {
 	if it.Frequency == "weekly" {
 		return it.Amount * float64(weekdayCount(m, it.DueDay))
 	}
+	if it.Frequency == "custom" {
+		first, last := m.Range()
+		return it.Amount * float64(len(it.customDates(m.Cal, first, last)))
+	}
 	if !it.occursIn(m) {
 		return 0
 	}
@@ -75,11 +125,17 @@ func (it RecurringItem) monthlyCost() float64 {
 		return it.Amount / 3
 	case "yearly":
 		return it.Amount / 12
+	case "custom":
+		if it.Every < 1 {
+			return 0
+		}
+		perMonth := map[string]float64{"day": 365.0 / 12, "week": 52.0 / 12, "month": 1, "year": 1.0 / 12}
+		return it.Amount * perMonth[it.Unit] / float64(it.Every)
 	}
 	return it.Amount
 }
 
-// nextDue is the first due date on or after today (empty if none within two years).
+// nextDue is the first due date on or after today (empty if none within two years; a custom rule always has one).
 func (it RecurringItem) nextDue(cal bs.Calendar, today time.Time) string {
 	today = dateOnly(today)
 	if it.Frequency == "weekly" {
@@ -88,6 +144,16 @@ func (it RecurringItem) nextDue(cal bs.Calendar, today time.Time) string {
 			if int(d.Weekday()) == it.DueDay {
 				return d.Format(dateLayout)
 			}
+		}
+		return ""
+	}
+	if it.Frequency == "custom" {
+		until := today
+		if first, err := time.Parse(dateLayout, it.StartsOn); err == nil && first.After(today) {
+			until = first
+		}
+		if days := it.customDates(cal, today, until.AddDate(mostEvery["year"], 1, 0)); len(days) > 0 {
+			return days[0].Format(dateLayout)
 		}
 		return ""
 	}
@@ -121,6 +187,17 @@ func (it *RecurringItem) normalise() string {
 	if it.Frequency == "" {
 		it.Frequency = "monthly"
 	}
+	if it.Frequency == "custom" {
+		it.DueDay, it.DueMonth = 0, 0
+		if most, ok := mostEvery[it.Unit]; !ok || it.Every < 1 || it.Every > most {
+			return "every must be 1 to 365 days, 52 weeks, 60 months or 10 years"
+		}
+		if !validDate(it.StartsOn) {
+			return "starts_on must be a date (YYYY-MM-DD)"
+		}
+		return ""
+	}
+	it.Every, it.Unit, it.StartsOn = 0, "", ""
 	switch it.Frequency {
 	case "weekly":
 		if it.DueDay < 0 || it.DueDay > 6 {
@@ -140,7 +217,7 @@ func (it *RecurringItem) normalise() string {
 			return "due_month must be 1 to 12"
 		}
 	default:
-		return "frequency must be weekly, monthly, quarterly or yearly"
+		return "frequency must be weekly, monthly, quarterly, yearly or custom"
 	}
 	if it.Frequency != "weekly" && (it.DueDay < 1 || it.DueDay > 32) {
 		return "due_day must be 1 to 32"
@@ -302,9 +379,9 @@ func CreateRecurringHandler(c echo.Context) error {
 	}
 
 	err = tx.Get(&req.ID, `
-		INSERT INTO recurring_items (user_id, kind, name, bucket, amount, frequency, due_day, due_month) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		INSERT INTO recurring_items (user_id, kind, name, bucket, amount, frequency, due_day, due_month, every, unit, starts_on) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		ON CONFLICT (user_id, kind, name, bucket) DO NOTHING RETURNING id`,
-		userID, req.Kind, req.Name, req.Bucket, req.Amount, req.Frequency, req.DueDay, req.DueMonth)
+		userID, req.Kind, req.Name, req.Bucket, req.Amount, req.Frequency, req.DueDay, req.DueMonth, req.Every, req.Unit, req.StartsOn)
 	if err != nil {
 		if err == errNoRows {
 			return c.JSON(http.StatusConflict, map[string]string{"error": "a recurring item with that name already exists"})

@@ -70,6 +70,59 @@ func TestNextDue(t *testing.T) {
 	}
 }
 
+// The same cases as "a custom rule" in the phone app's tests/repeats.test.ts.
+func TestCustomRule(t *testing.T) {
+	rule := func(every int, unit, starts string) RecurringItem {
+		it := RecurringItem{Frequency: "custom", Every: every, Unit: unit, StartsOn: starts, Amount: 100}
+		if msg := it.normalise(); msg != "" {
+			t.Fatal(msg)
+		}
+		return it
+	}
+	for _, c := range []struct {
+		it       RecurringItem
+		cal      bs.Calendar
+		from, to time.Time
+		want     string
+	}{
+		{rule(2, "week", "2026-12-05"), bs.Nepali, day(2026, 12, 6), day(2027, 1, 5), "2026-12-19 2027-01-02"},
+		{rule(45, "day", "2026-12-05"), bs.Nepali, day(2026, 12, 1), day(2027, 3, 31), "2026-12-05 2027-01-19 2027-03-05"},
+		{rule(1, "month", "2026-10-31"), bs.English, day(2026, 11, 1), day(2027, 3, 31), "2026-11-30 2026-12-31 2027-01-31 2027-02-28 2027-03-31"},
+		{rule(2, "month", "2026-12-16"), bs.Nepali, day(2026, 12, 16), day(2027, 5, 1), "2026-12-16 2027-02-13 2027-04-14"},
+		{rule(2, "year", "2026-12-31"), bs.English, day(2027, 1, 1), day(2031, 1, 1), "2028-12-31 2030-12-31"},
+	} {
+		got := ""
+		for _, d := range c.it.occurrences(c.cal, c.from, c.to) {
+			got += " " + d.Format(dateLayout)
+		}
+		if got != " "+c.want {
+			t.Errorf("every %d %s:%s, want %s", c.it.Every, c.it.Unit, got, c.want)
+		}
+	}
+	w := rule(2, "week", "2026-12-05")
+	if got := w.postingAmount(bs.Month{Year: 2026, Index: 11, Cal: bs.English}); got != 200 {
+		t.Errorf("December = %v, want 200", got)
+	}
+	if got := w.postingAmount(bs.Month{Year: 2026, Index: 10, Cal: bs.English}); got != 0 {
+		t.Errorf("before it starts = %v, want 0", got)
+	}
+	if got := w.nextDue(bs.English, day(2026, 12, 6)); got != "2026-12-19" {
+		t.Errorf("next = %s", got)
+	}
+	if got := rule(10, "year", "2020-01-01").nextDue(bs.English, day(2020, 1, 2)); got != "2030-01-01" {
+		t.Errorf("next after ten years = %s", got)
+	}
+	if got := rule(2, "month", "2026-12-05").monthlyCost(); got != 50 {
+		t.Errorf("cost = %v", got)
+	}
+	for _, bad := range []RecurringItem{{Every: 0, Unit: "day", StartsOn: "2026-12-05"}, {Every: 2, Unit: "hour", StartsOn: "2026-12-05"}, {Every: 2, Unit: "week"}, {Every: 366, Unit: "day", StartsOn: "2026-12-05"}} {
+		bad.Frequency = "custom"
+		if bad.normalise() == "" {
+			t.Errorf("%+v must be refused", bad)
+		}
+	}
+}
+
 func TestRollForward(t *testing.T) {
 	// allowance 1000: spent 400 -> carry 600; month 2 has 1600, spent 1700 -> carry 0 (no debt carried).
 	if got := rollForward(1000, true, []float64{400, 1700, 50}); got != 0 {

@@ -291,3 +291,90 @@ func TestKeptInNeedsAnAccountAndAGoal(t *testing.T) {
 		t.Fatalf("spending is kept nowhere: %q %v", food.ToAccount, err)
 	}
 }
+
+func (b budget) list() []TransactionResponse {
+	b.t.Helper()
+	var page struct {
+		Items []TransactionResponse `json:"items"`
+	}
+	rec := b.call(GetTransactionsHandler, "", nil)
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		b.t.Fatalf("%v: %s", err, rec.Body)
+	}
+	return page.Items
+}
+
+// What comes back settles the oldest loan of that person first, however the name is written.
+func TestStillOpenOfLoans(t *testing.T) {
+	b := newBudget(t)
+	first := b.add(Entry{Kind: "lent", Name: "Asha", Amount: 100, Date: b.day, Account: "Bank"})
+	second := b.add(Entry{Kind: "lent", Name: "asha", Amount: 50, Date: b.day, Account: "Bank"})
+	other := b.add(Entry{Kind: "borrowed", Name: "Asha", Amount: 70, Date: b.day, Account: "Bank"})
+	want := func(a, c, d float64) {
+		t.Helper()
+		open := map[string]float64{}
+		for _, x := range b.list() {
+			open[x.ID] = x.StillOpen
+		}
+		if open[first] != a || open[second] != c || open[other] != d {
+			t.Fatalf("open %v, %v, %v, want %v, %v, %v", open[first], open[second], open[other], a, c, d)
+		}
+	}
+	want(100, 50, 70)
+	b.add(Entry{Kind: "lent", Name: "Asha", Amount: -120, Date: b.day, Account: "Cash"})
+	want(0, 30, 70)
+	b.add(Entry{Kind: "lent", Name: "Asha", Amount: -30, Date: b.day, Account: "Cash"})
+	want(0, 0, 70)
+}
+
+func TestTimeOfAnEntry(t *testing.T) {
+	b := newBudget(t)
+	late := Entry{Kind: "expense", Category: "Food", Name: "Dinner", Amount: 20, Date: b.day, Time: "20:15", Account: "Bank", Bucket: "Fundamentals"}
+	id := b.add(late)
+	b.add(Entry{Kind: "expense", Category: "Food", Name: "Lunch", Amount: 10, Date: b.day, Time: "12:05", Account: "Bank", Bucket: "Fundamentals"})
+	if l := b.list(); l[0].Description != "Dinner" || l[1].Description != "Lunch" {
+		t.Fatalf("order: %s, %s", l[0].Description, l[1].Description)
+	}
+	late.Time = "" // sent by a page that does not know times
+	late.Note = "with friends"
+	if rec := b.call(UpdateEntryHandler, id, late); rec.Code != http.StatusOK {
+		t.Fatal(rec.Body)
+	}
+	if l := b.list(); l[0].Time != "20:15" || l[0].Note != "with friends" {
+		t.Fatalf("time %q, note %q", l[0].Time, l[0].Note)
+	}
+	b.want(0, 0, 970)
+	late.Time = "25:00"
+	if rec := b.call(UpdateEntryHandler, id, late); rec.Code != http.StatusBadRequest {
+		t.Fatalf("25:00 was accepted: %s", rec.Body)
+	}
+
+	doc, err := collectBackup(b.user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := db.DB.MustBegin()
+	if _, err := restoreBackup(tx, b.user, doc, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if l := b.list(); len(l) != 2 || l[0].Time != "20:15" {
+		t.Fatalf("after a restore: %+v", l)
+	}
+}
+
+func TestTitlesUsedBefore(t *testing.T) {
+	b := newBudget(t)
+	b.add(Entry{Kind: "expense", Category: "Food", Name: "Momo", Amount: 5, Date: b.day, Bucket: "Fundamentals"})
+	b.add(Entry{Kind: "expense", Category: "Fun", Name: "momo", Amount: 5, Date: b.day, Bucket: "Fun Bucket"})
+	b.add(Entry{Kind: "income", Category: "Salary", Name: "Momo", Amount: 5, Date: b.day})
+	b.add(Entry{Kind: "lent", Name: "Asha", Amount: 5, Date: b.day})
+	b.add(Entry{Kind: "transfer", Name: "ATM", Amount: 5, Date: b.day, Account: "Bank", ToAccount: "Cash"})
+	var got []UsedTitle
+	_ = json.Unmarshal(b.call(GetTitlesHandler, "", nil).Body.Bytes(), &got)
+	if len(got) != 3 || got[0] != (UsedTitle{"momo", "expense", "Fun", "Fun Bucket"}) {
+		t.Fatalf("%+v", got)
+	}
+}

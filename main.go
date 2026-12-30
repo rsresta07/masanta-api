@@ -95,6 +95,7 @@ func main() {
 	api.POST("/bulk", cmd.BulkUploadHandler, costly)
 	api.POST("/preview", cmd.PreviewImportHandler, costly)
 	api.GET("/totals", cmd.GetTransactionTotalsHandler)
+	api.GET("/titles", cmd.GetTitlesHandler)
 	api.DELETE("/:id", cmd.DeleteTransactionHandler)
 
 	entries := e.Group("/entries")

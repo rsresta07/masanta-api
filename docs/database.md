@@ -37,7 +37,7 @@ Every table about money belongs to a user, directly or through its month, and is
 | `savings_plans` | Goals: `target_amount`, `collected_total`, `target_date` | |
 | `savings_ledger` | Every movement of a goal, by month | Net worth in the past comes from it |
 | `goal_places` | NPR of each goal in each account | On top of `month_accounts.amount` |
-| `recurring_items` | Bills and pay that repeat | `due_day` is a weekday (0 = Sunday) for weekly ones, else a day in the calendar of the budget; `due_month` likewise |
+| `recurring_items` | Bills and pay that repeat | `due_day` is a weekday (0 = Sunday) for weekly ones, else a day in the calendar of the budget; `due_month` likewise. A `custom` one has `every`, `unit` and `starts_on` instead |
 | `category_allowances` | Limit per category, `rollover` | `created_at` decides from when unspent money carries over |
 | `planned_costs` | One-time costs, by month | `entry_id` is the entry that paid it |
 | `debts`, `debt_balances` | What you owe, now and per month | |
@@ -71,6 +71,8 @@ Every table about money belongs to a user, directly or through its month, and is
 | [00017](../migration/00017_notifications.sql) | Notification tables |
 | [00018](../migration/00018_goal_places_loans.sql) | Lent and borrowed, `transactions.goal`, `goal_places` |
 | [00019](../migration/00019_budget_calendar.sql) | `users.budget_calendar` |
+| [00020](../migration/00020_entry_time.sql) | `transactions.entry_time` |
+| [00021](../migration/00021_custom_repeats.sql) | `recurring_items.every`, `unit`, `starts_on` |
 
 ---
 

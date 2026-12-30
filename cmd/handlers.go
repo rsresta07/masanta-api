@@ -16,6 +16,7 @@ type TransactionResponse struct {
 	Amount       float64 `json:"amount" db:"amount"` // negative on an expense means money back
 	Description  string  `json:"description" db:"description"`
 	Date         string  `json:"date" db:"transaction_date"`
+	Time         string  `json:"time,omitempty" db:"time"` // HH:MM, when known
 	CategoryName string  `json:"category_name" db:"category_name"`
 	Bucket       string  `json:"bucket" db:"bucket"`
 	Account      string  `json:"account" db:"account"`
@@ -25,10 +26,17 @@ type TransactionResponse struct {
 	Linked       bool    `json:"linked" db:"linked"`
 	// DayTotal is income minus spending for the whole day, however the list is paged. Savings are neither.
 	DayTotal float64 `json:"day_total" db:"day_total"`
+	// StillOpen is the part of a loan that has not come back. What was given back settles the oldest loan first.
+	StillOpen float64 `json:"still_open" db:"still_open"`
 }
 
 const transactionColumns = `t.id, t.kind, t.amount, t.description, TO_CHAR(t.transaction_date, 'YYYY-MM-DD') AS transaction_date,
-	COALESCE(c.name, '') AS category_name, t.bucket, t.account, t.to_account, t.note, t.goal, t.linked`
+	COALESCE(c.name, '') AS category_name, t.bucket, t.account, t.to_account, t.note, t.goal, t.linked, t.entry_time AS time`
+
+const stillOpen = `(CASE WHEN t.linked AND t.kind IN ('lent', 'borrowed') AND t.amount > 0 THEN GREATEST(0, LEAST(t.amount, (
+	SELECT SUM(CASE WHEN o.amount < 0 OR (o.transaction_date, o.created_at, o.id) <= (t.transaction_date, t.created_at, t.id) THEN o.amount ELSE 0 END)
+	FROM transactions o WHERE o.user_id = t.user_id AND o.is_deleted = false AND o.linked AND o.kind = t.kind AND LOWER(o.description) = LOWER(t.description)
+	))) ELSE 0 END)`
 
 // TransactionSummary describes the whole filtered list, not just the page shown.
 type TransactionSummary struct {
@@ -228,9 +236,9 @@ func GetTransactionsHandler(c echo.Context) error {
 		return fail(c, err)
 	}
 	items := []TransactionResponse{}
-	if err := db.DB.Select(&items, `SELECT `+transactionColumns+`,
+	if err := db.DB.Select(&items, `SELECT `+transactionColumns+`, `+stillOpen+` AS still_open,
 		SUM(CASE `+entryKind+` WHEN 'income' THEN t.amount WHEN 'expense' THEN -t.amount ELSE 0 END) OVER (PARTITION BY t.transaction_date) AS day_total `+base+`
-		ORDER BY t.transaction_date DESC, t.created_at DESC, t.id
+		ORDER BY t.transaction_date DESC, t.entry_time DESC, t.created_at DESC, t.id
 		LIMIT $10 OFFSET $11`, append(args, limit, offset)...); err != nil {
 		return fail(c, err)
 	}
@@ -239,6 +247,36 @@ func GetTransactionsHandler(c echo.Context) error {
 		return fail(c, err)
 	}
 	return c.JSON(http.StatusOK, makePage(items, total, page, limit, summary))
+}
+
+// UsedTitle is a title used before, with what it was filed under the last time.
+type UsedTitle struct {
+	Title    string `json:"title" db:"title"` // for a loan, the other person
+	Kind     string `json:"kind" db:"kind"`
+	Category string `json:"category" db:"category"`
+	Bucket   string `json:"bucket" db:"bucket"`
+}
+
+const maxTitles = 500
+
+// GetTitlesHandler lists the titles used before, most used first, to suggest while typing a new entry.
+func GetTitlesHandler(c echo.Context) error {
+	userID, ok := uid(c)
+	if !ok {
+		return nil
+	}
+	out := []UsedTitle{}
+	const same = `t.kind, t.bucket = '` + futureBucketName + `', LOWER(t.description)`
+	if err := db.DB.Select(&out, `SELECT title, kind, category, bucket FROM (
+			SELECT DISTINCT ON (`+same+`) t.description AS title, t.kind, COALESCE(c.name, '') AS category, t.bucket,
+				t.transaction_date AS last, COUNT(*) OVER (PARTITION BY `+same+`) AS uses
+			FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
+			WHERE t.user_id = $1 AND t.is_deleted = false AND t.kind <> 'transfer' AND (c.name IS NOT NULL OR t.kind IN ('lent', 'borrowed'))
+			ORDER BY `+same+`, t.transaction_date DESC, t.created_at DESC) used
+		ORDER BY uses DESC, last DESC, title LIMIT $2`, userID, maxTitles); err != nil {
+		return fail(c, err)
+	}
+	return c.JSON(http.StatusOK, out)
 }
 
 var colorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)

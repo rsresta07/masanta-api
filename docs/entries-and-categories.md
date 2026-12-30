@@ -14,6 +14,7 @@ Web side: [entries.md](https://github.com/rsresta07/masanta-ui/blob/main/docs/en
 | PUT | `/entries/:id` | `UpdateEntryHandler` | The whole entry |
 | GET | `/transactions` | `GetTransactionsHandler` | Paged, newest first. `search`, `category`, `account`, `kind`, `goal`, `from`, `to` |
 | DELETE | `/transactions/:id` | `DeleteTransactionHandler` | Undoes what the entry changed |
+| GET | `/transactions/titles` | `GetTitlesHandler` | `[{title, kind, category, bucket}]`: up to 500 titles used before, most used first, with what each was filed under last. Transfers are left out |
 | GET | `/transactions/totals` | `GetTransactionTotalsHandler` | The 20 categories with the most spending |
 | GET | `/loans` | `GetLoansHandler` | `[{kind, person, amount, since}]` still open |
 | GET | `/categories` | `GetCategoriesHandler` | Paged, most used first |
@@ -32,6 +33,7 @@ Importing a bank statement: [Imports](./imports.md).
 | `kind` | `expense`, `income`, `transfer`, `lent` or `borrowed` |
 | `amount` | NPR; for a transfer, in the sending account's currency. Below 0: money back on an expense, a loan given back, or money out of savings |
 | `date` | Decides the month |
+| `time` | `HH:MM` where the person is, or empty. Orders the entries of a day and changes no total. A `PUT` without it keeps the stored one |
 | `category`, `bucket` | Needed for spending; income needs only the category |
 | `name` | Title. For a loan, the other person. The category when left out |
 | `account`, `to_account` | Where money left or arrived. Optional except for transfers. On a savings entry, `to_account` is the account that keeps the goal's money, when that is another one |
@@ -67,7 +69,8 @@ In lists, `kind=saving` finds money moved to savings and `kind=loan` finds lent 
 1. **Change:** the old version is taken out, the new one put in, and only then are the goals checked. A change of only the title or note moves nothing, so it works when the goal or account is gone.
 2. **Delete:** the row stays, marked `is_deleted`.
 3. **Goal money kept elsewhere:** a savings entry from Bank with `to_account` Cash lowers Bank and adds to what the goal holds in Cash. Cash's own balance stays as it is, because goal money sits on top of it. Below 0, it comes out of what the goal holds in Cash and arrives in Bank. Without `to_account`, or with the same name twice, it is kept in `account`.
-4. **Not counted:** rows from a bank statement (`linked = false`) are listed but change no totals, also when edited.
+4. **A loan that comes back** is an entry of its own, below 0; the loan stays as it was. In `GET /transactions`, `still_open` is the part of a loan that has not come back. It is worked out, not stored: what one person gave back settles the oldest loan first. 0 for every other entry.
+5. **Not counted:** rows from a bank statement (`linked = false`) are listed but change no totals, also when edited.
 
 Refused with a plain sentence:
 
@@ -83,6 +86,7 @@ Refused with a plain sentence:
 ## 5. Current Scope & Limitations
 
 - A category can't be renamed.
+- Entries of a day without a time come after those with one.
 - Loans are found by the person's name, so two people with the same name are one loan.
 
 ---
@@ -93,4 +97,4 @@ Refused with a plain sentence:
 * [cmd/handlers.go](../cmd/handlers.go): lists and categories
 * [cmd/goals.go](../cmd/goals.go): `shiftGoal`, `settleGoal`
 * [cmd/entries_db_test.go](../cmd/entries_db_test.go): tests against a real database
-* [migration/00015_entries.sql](../migration/00015_entries.sql), [migration/00018_goal_places_loans.sql](../migration/00018_goal_places_loans.sql)
+* [migration/00015_entries.sql](../migration/00015_entries.sql), [migration/00018_goal_places_loans.sql](../migration/00018_goal_places_loans.sql), [migration/00020_entry_time.sql](../migration/00020_entry_time.sql)

@@ -115,7 +115,7 @@ func MoveGoalMoneyHandler(c echo.Context) error {
 	if err != nil {
 		return fail(c, err)
 	}
-	move := Entry{Kind: "expense", Category: goal.Name, Name: goal.Name, Amount: amount, Date: now.Format(dateLayout), Account: acc.Account, ToAccount: req.KeepIn, Bucket: futureBucketName}
+	move := Entry{Kind: "expense", Category: goal.Name, Name: goal.Name, Amount: amount, Date: now.Format(dateLayout), Time: now.Format("15:04"), Account: acc.Account, ToAccount: req.KeepIn, Bucket: futureBucketName}
 	if err := move.normalise(); err != nil {
 		return entryFail(c, err)
 	}

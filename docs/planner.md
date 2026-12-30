@@ -11,7 +11,7 @@ Web side: [planner.md](https://github.com/rsresta07/masanta-ui/blob/main/docs/pl
 | Method | Path | Handler | Notes |
 |---|---|---|---|
 | GET | `/budget/recurring` | `GetRecurringHandler` | Paged, next due first. `summary`: `{monthly_expense, yearly_expense, monthly_income}` |
-| POST | `/budget/recurring` | `CreateRecurringHandler` | Also added to the current month at once. 409 when it exists, or when `calendar` is not the budget's |
+| POST | `/budget/recurring` | `CreateRecurringHandler` | `{calendar, kind, name, bucket, amount, frequency, due_day, due_month}`, or for `custom` `every`, `unit` (`day`, `week`, `month`, `year`) and `starts_on`. Also added to the current month at once. 409 when it exists, or when `calendar` is not the budget's |
 | DELETE | `/budget/recurring/:id` | `DeleteRecurringHandler` | Months it was added to keep it |
 | GET | `/budget/allowances` | `GetAllowancesHandler` | Paged. `summary`: `{over_count, near_count}` |
 | PUT | `/budget/allowances` | `SetAllowanceHandler` | `{category, amount, rollover}` |
@@ -35,6 +35,8 @@ Web side: [planner.md](https://github.com/rsresta07/masanta-ui/blob/main/docs/pl
 ## 2. How each one works
 
 **Bills and pay that repeat** are weekly, monthly, every 3 months or yearly, by the calendar of the budget. `due_day` and `due_month` are counted in it too. Each new month gets the full amount at its start: weekly ones once per weekday in it, the last two only in months they are due. A day past the end of a month means its last day.
+
+A **custom** one is due every 1 to 365 days, 52 weeks, 60 months or 10 years, counted from `starts_on`. A month gets it once per due day in it, and nothing before it starts. When the calendar of the budget changes, it goes on from its next due day.
 
 **Limits** are the most to spend on a category in a month. With `rollover`, unspent money moves on from the month the limit was made; overspending is never carried. "Near" is 80%.
 
